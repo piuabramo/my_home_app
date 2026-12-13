@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- allowBackup=false: il token non deve finire nei backup cloud -->
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@drawable/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MyHome"
+        tools:ignore="MissingIntentFilterForMediaSearch">
+        <!-- Niente ricerca vocale multimediale: un comando vocale non deve arrivare al cancello. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Conferma dei comandi lanciati dai widget: dialogo sopra la home, fuori dai recenti -->
+        <activity
+            android:name=".ui.ConfirmActionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MyHome.Dialog" />
+
+        <!-- Widget -->
+        <receiver
+            android:name=".widget.SensorsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_sensors_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/sensors_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ActionsWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_actions_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/actions_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.VoltageWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_voltage_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/voltage_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.SolarWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_solar_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/solar_widget_info" />
+        </receiver>
+
+        <!-- Android Auto: app di categoria IoT (controllo dispositivi di casa) -->
+        <service
+            android:name=".car.HomeCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+        <!--
+          Android Auto come app multimediale: a differenza delle app IoT, compare anche se
+          installata fuori dal Play Store (opzione "Origini sconosciute" di Android Auto).
+          Accetta collegamenti e comandi solo da Android Auto (vedi HomeMediaService).
+        -->
+        <service
+            android:name=".car.media.HomeMediaService"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+    </application>
+</manifest>

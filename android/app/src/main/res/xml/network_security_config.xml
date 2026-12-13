@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release: solo HTTPS (https://home.abramo.cloud), tranne l'Orange Pi nella rete di casa,
+  raggiungibile anche in HTTP come previsto da my_home_server/API.md (§1).
+  La variante debug (src/debug) permette HTTP verso qualsiasi indirizzo, per i test.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.178.87</domain>
+    </domain-config>
+</network-security-config>

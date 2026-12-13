@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">Casa</string>
+    <string name="widget_sensors_name">Casa · valori</string>
+    <string name="widget_sensors_desc">Tensione, fotovoltaico e altri valori di casa</string>
+    <string name="widget_actions_name">Casa · comandi</string>
+    <string name="widget_actions_desc">Pulsanti per aprire il cancello e altri comandi</string>
+    <string name="widget_voltage_name">Casa · tensione</string>
+    <string name="widget_voltage_desc">Tensione di rete attuale</string>
+    <string name="widget_solar_name">Casa · fotovoltaico</string>
+    <string name="widget_solar_desc">Produzione attuale e totale di oggi</string>
+</resources>

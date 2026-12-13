@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.MyHome" parent="android:Theme.Material.NoActionBar" />
+    <!-- Activity trasparente: si vede solo il dialogo Compose -->
+    <style name="Theme.MyHome.Dialog" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+    </style>
+</resources>
