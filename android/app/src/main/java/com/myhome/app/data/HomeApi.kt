@@ -7,7 +7,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import okhttp3.Call
 import okhttp3.ConnectionPool
+import okhttp3.EventListener
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,10 +17,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 // ---------- Modello usato da app, widget e Android Auto ----------
 
@@ -113,6 +113,8 @@ data class GateLast(
     val client: String? = null,
     val result: String? = null,
     val simulated: Int? = null,
+    /** Dettaglio dell'errore, o avviso anche con result "ok". */
+    val detail: String? = null,
 )
 
 @Serializable
@@ -129,6 +131,8 @@ data class GateOpen(
     val ts: Long? = null,
     val simulated: Boolean = false,
     val pulse_s: Double? = null,
+    /** Avviso del server anche se l'apertura è riuscita (es. relè spento esplicitamente). */
+    val warning: String? = null,
 )
 
 @Serializable
@@ -160,13 +164,18 @@ class HomeApi(
 
     suspend fun summary(): Summary = call(get("api/summary"))
 
+    /** Registro dei comandi del cancello, dal più recente (API.md: limit 1–500). */
+    suspend fun gateLog(limit: Int = 200): List<GateLast> =
+        call(get("api/gate/log", "limit" to limit.coerceIn(1, 500).toString()))
+
     /** Dati per la schermata principale, i widget e l'auto. */
     suspend fun dashboard(): Dashboard = SummaryMapper.toDashboard(summary())
 
     /** Esegue un comando mostrato dall'app (oggi solo il cancello). */
     suspend fun runAction(id: String): ActionResult = when (id) {
         SummaryMapper.GATE_ACTION -> openGate().let {
-            ActionResult(it.ok, if (it.simulated) "Cancello: comando SIMULATO (relè non collegato)" else "Cancello aperto")
+            val text = if (it.simulated) "Cancello: comando SIMULATO (relè non collegato)" else "Cancello aperto"
+            ActionResult(it.ok, it.warning?.let { w -> "$text. Attenzione: $w" } ?: text)
         }
         else -> throw ApiException("Comando sconosciuto: $id")
     }
@@ -175,21 +184,30 @@ class HomeApi(
      * POST /api/gate/open. Per API.md non va MAI ripetuta in automatico: client senza retry
      * e, se la risposta non arriva, non si sa se il cancello si è aperto.
      */
-    suspend fun openGate(): GateOpen = try {
-        call(post("api/gate/open", "{}"), gateClient)
-    } catch (e: ApiException) {
-        if (e.code == null) {
-            android.util.Log.w("HomeApi", "POST api/gate/open senza risposta valida", e.cause ?: e)
-            // Connessione mai aperta: la richiesta non è partita, il cancello di sicuro non si è mosso
-            if (e.cause is UnknownHostException || e.cause is ConnectException || e.cause is NoRouteToHostException) {
-                throw ApiException("Server non raggiungibile: comando NON inviato.", cause = e.cause)
+    suspend fun openGate(): GateOpen {
+        // Si registra se la richiesta ha iniziato a partire: solo così si distingue
+        // "mai inviata" (il cancello di sicuro non si è mosso) da "inviata, risposta persa"
+        val sent = AtomicBoolean(false)
+        val http = gateClient.newBuilder()
+            .eventListener(object : EventListener() {
+                override fun requestHeadersStart(call: Call) = sent.set(true)
+            })
+            .build()
+        return try {
+            call(post("api/gate/open", "{}"), http)
+        } catch (e: ApiException) {
+            if (e.code != null) throw e
+            android.util.Log.w("HomeApi", "POST api/gate/open senza risposta valida (inviata: ${sent.get()})", e.cause ?: e)
+            if (!sent.get()) {
+                // Tipico fuori casa con l'indirizzo della rete locale: la connessione non si apre
+                val hint = if (base.host == LAN_HOST) " Fuori casa usa $DEFAULT_URL." else ""
+                throw ApiException("Server non raggiungibile: comando NON inviato.$hint", cause = e.cause)
             }
             throw ApiException("Nessuna risposta dal server: il cancello potrebbe essersi aperto. Controlla l'ultima apertura prima di riprovare.")
         }
-        throw e
     }
 
-    private fun get(path: String) = authed(path).get().build()
+    private fun get(path: String, vararg query: Pair<String, String>) = authed(path, *query).get().build()
     private fun post(path: String, body: String) =
         authed(path).post(body.toRequestBody("application/json".toMediaType())).build()
 
@@ -205,8 +223,9 @@ class HomeApi(
         .build()
 
     // Il token va solo verso l'URL base configurato: i percorsi sono sempre relativi a quello
-    private fun authed(path: String) = Request.Builder()
-        .url(base.newBuilder().addEncodedPathSegments(path).build())
+    private fun authed(path: String, vararg query: Pair<String, String>) = Request.Builder()
+        .url(base.newBuilder().addEncodedPathSegments(path)
+            .apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
         .header("Authorization", "Bearer $token")
         .header("Accept", "application/json")
 

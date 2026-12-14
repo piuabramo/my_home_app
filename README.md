@@ -13,7 +13,7 @@ I dati arrivano da **[my_home_server](../my_home_server)**, che gira sull'Orange
  Orange Pi — my_home_server :9000
         ├─ Shelly PM Mini  → tensione, frequenza, potenza (1 lettura/s)
         ├─ Fronius Primo   → produzione FV, stato inverter (5 s di giorno)
-        └─ relè cancello   → impulso di apertura (oggi SIMULATO)
+        └─ relè cancello   → impulso di apertura (relè Shelly; simulato se il server è in modalità simulation)
 ```
 
 ## Primo avvio
@@ -122,7 +122,8 @@ Per provarla sul PC si usa il **Desktop Head Unit**, installato con SDK Manager 
 
 Il pulsante **Apri cancello** è nella dashboard, nel widget *Comandi* e in auto. Chiede sempre una conferma, poi invia `POST /api/gate/open`.
 
-- **Oggi il relè non è collegato**: il server risponde `simulated: true` e il cancello non si muove. L'app lo segnala in rosso sotto il pulsante ("SIMULAZIONE: relè non collegato"), nella conferma e nel messaggio finale. Quando il relè verrà collegato, l'avviso sparirà da solo.
+- **Simulazione**: se il server è in modalità `simulation` risponde `simulated: true` e il cancello non si muove. L'app lo segnala in rosso sotto il pulsante ("SIMULAZIONE: relè non collegato"), nella conferma e nel messaggio finale. In modalità `shelly` l'avviso sparisce da solo.
+- **Cronologia aperture** (solo telefono): sotto il pulsante, apre l'elenco dei comandi da `GET /api/gate/log` (ultimi 200), raggruppati per giorno, con ora, utente, dispositivo (nome del token o browser) ed esito: aperto, avviso, errore o rifiutato.
 - Sotto il pulsante c'è anche l'ultima apertura: ora e telefono che l'ha comandata.
 - Il comando **non viene mai ripetuto automaticamente**: usa una connessione nuova ogni volta e nessun retry. Se la risposta non arriva, l'app avvisa che il cancello potrebbe essersi aperto e chiede di controllare l'ultima apertura prima di riprovare.
 - Mostra i messaggi del server così come sono: "attendi 2 s tra due aperture", "impulso già in corso", "relè non raggiungibile".

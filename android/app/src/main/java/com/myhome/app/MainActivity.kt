@@ -12,13 +12,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.myhome.app.data.HomeApi
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import com.myhome.app.ui.DashboardScreen
+import com.myhome.app.ui.GateLogScreen
+import com.myhome.app.ui.GateLogViewModel
 import com.myhome.app.ui.HomeTheme
 import com.myhome.app.ui.HomeViewModel
 import com.myhome.app.ui.SetupScreen
 
 class MainActivity : ComponentActivity() {
     private val vm: HomeViewModel by viewModels()
+    private val gateLogVm: GateLogViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,13 +50,26 @@ class MainActivity : ComponentActivity() {
                             vm.pollWhileVisible()
                         }
                     }
-                    DashboardScreen(
-                        state = state,
-                        onRefresh = vm::refresh,
-                        onAction = vm::runAction,
-                        onMessageShown = vm::messageShown,
-                        onLogout = vm::logout,
-                    )
+                    var showGateLog by rememberSaveable { mutableStateOf(false) }
+                    if (showGateLog) {
+                        BackHandler { showGateLog = false }
+                        val logState by gateLogVm.state.collectAsStateWithLifecycle()
+                        LaunchedEffect(Unit) { gateLogVm.load() }
+                        GateLogScreen(
+                            state = logState,
+                            onRefresh = gateLogVm::load,
+                            onBack = { showGateLog = false },
+                        )
+                    } else {
+                        DashboardScreen(
+                            state = state,
+                            onRefresh = vm::refresh,
+                            onAction = vm::runAction,
+                            onMessageShown = vm::messageShown,
+                            onLogout = vm::logout,
+                            onShowGateLog = { showGateLog = true },
+                        )
+                    }
                 }
             }
         }

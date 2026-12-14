@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.myhome.app.data.Action
 import com.myhome.app.data.Sensor
+import com.myhome.app.data.SummaryMapper
 import com.myhome.app.data.iconRes
 
 /** Un dato è "vecchio" se l'ultima lettura riuscita risale a più di 2 minuti fa. */
@@ -60,6 +61,7 @@ fun DashboardScreen(
     onAction: (String) -> Unit,
     onMessageShown: () -> Unit,
     onLogout: () -> Unit,
+    onShowGateLog: () -> Unit,
 ) {
     val snackbar = remember { SnackbarHostState() }
     var pendingConfirm by remember { mutableStateOf<Action?>(null) }
@@ -113,6 +115,9 @@ fun DashboardScreen(
                                         enabled = state.runningAction == null,
                                         onClick = { if (a.confirm) pendingConfirm = a else onAction(a.id) },
                                     )
+                                    if (a.id == SummaryMapper.GATE_ACTION) {
+                                        TextButton(onClick = onShowGateLog) { Text("Cronologia aperture") }
+                                    }
                                 }
                             }
                         }
@@ -236,7 +241,7 @@ private fun ActionButton(action: Action, running: Boolean, enabled: Boolean, onC
 }
 
 @Composable
-private fun ErrorBanner(message: String) {
+internal fun ErrorBanner(message: String) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
         modifier = Modifier.fillMaxWidth(),

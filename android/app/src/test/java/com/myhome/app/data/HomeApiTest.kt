@@ -11,6 +11,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
 import java.time.ZoneId
 
 /** Risposta reale di GET /api/summary (da my_home_server/API.md). */
@@ -36,6 +38,25 @@ class HomeApiTest {
 
     @After
     fun tearDown() = server.shutdown()
+
+    @Test
+    fun gateLogIsReadWithUserAndResult() = runBlocking {
+        server.enqueue(json("""[
+          {"id": 14, "ts": 1797175500, "user": "abramo", "via": "token", "client": "telefono-abramo",
+           "ip": "93.1.1.1", "result": "cooldown", "simulated": 0, "detail": null},
+          {"id": 13, "ts": 1797175434, "user": "maria", "via": "session", "client": "browser",
+           "ip": "192.168.178.20", "result": "ok", "simulated": 0, "detail": "relè spento dal server"}
+        ]"""))
+        val log = api.gateLog()
+        val req = server.takeRequest()
+        assertEquals("GET", req.method)
+        assertEquals("/api/gate/log?limit=200", req.path)
+        assertEquals("Bearer mhs_tok", req.getHeader("Authorization"))
+        assertEquals(2, log.size)
+        assertEquals("abramo", log[0].user)
+        assertEquals("cooldown", log[0].result)
+        assertEquals("relè spento dal server", log[1].detail)
+    }
 
     @Test
     fun summaryBecomesDashboard() = runBlocking {
@@ -151,6 +172,25 @@ class HomeApiTest {
     fun gateNotSentWhenServerUnreachable() = runBlocking {
         server.shutdown()
         val e = runCatching { api.runAction("gate") }.exceptionOrNull() as ApiException
+        assertEquals("Server non raggiungibile: comando NON inviato.", e.message)
+    }
+
+    @Test
+    fun gateRealOpenShowsServerWarning() = runBlocking {
+        server.enqueue(json("""{"ok": true, "id": 20, "ts": 1, "simulated": false, "pulse_s": 0.5,
+            "warning": "il relè non si era riaperto da solo: spento esplicitamente"}"""))
+        val r = api.runAction("gate")
+        assertTrue(r.ok)
+        assertEquals("Cancello aperto. Attenzione: il relè non si era riaperto da solo: spento esplicitamente", r.message)
+    }
+
+    @Test
+    fun gateConnectTimeoutIsNotSent() = runBlocking {
+        // Indirizzo che non risponde (come la rete di casa vista dai dati mobili): la richiesta
+        // non parte, quindi l'app deve dire "NON inviato" e non "potrebbe essersi aperto"
+        val slow = OkHttpClient.Builder().connectTimeout(300, TimeUnit.MILLISECONDS).build()
+        val unreachable = HomeApi("http://10.255.255.1:9000", "mhs_test", slow)
+        val e = runCatching { unreachable.runAction("gate") }.exceptionOrNull() as ApiException
         assertEquals("Server non raggiungibile: comando NON inviato.", e.message)
     }
 

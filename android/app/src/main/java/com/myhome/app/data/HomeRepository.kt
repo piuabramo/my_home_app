@@ -98,6 +98,16 @@ class HomeRepository private constructor(context: Context) {
         }
     }
 
+    suspend fun gateLog(): List<GateLast> {
+        val current = api ?: throw ApiException("App non configurata")
+        return try {
+            current.gateLog()
+        } catch (e: ApiException) {
+            if (e.isAuth) _authInvalid.value = true
+            throw e
+        }
+    }
+
     suspend fun runAction(id: String): ActionResult {
         val current = api ?: throw ApiException("App non configurata: apri l'app sul telefono")
         return try {
