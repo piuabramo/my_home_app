@@ -20,8 +20,8 @@ class MediaCatalogTest {
         ),
     )
 
-    private fun state(armed: String? = null, error: String? = null) =
-        CatalogState(true, false, CachedDashboard(dash, 0), error, armed)
+    private fun state(error: String? = null) =
+        CatalogState(true, false, CachedDashboard(dash, 0), error)
 
     private fun root(st: CatalogState) = MediaCatalog.children(MediaCatalog.ROOT, st)
 
@@ -36,10 +36,6 @@ class MediaCatalogTest {
         assertTrue(MediaCatalog.children("g:Rete elettrica", state()).isEmpty())
     }
 
-    @Test
-    fun armedGateAsksForSecondTap() {
-        assertEquals("Tocca di nuovo per confermare", root(state(armed = "gate")).single().title)
-    }
 
     @Test
     fun connectionErrorShownAboveGate() {
@@ -51,27 +47,30 @@ class MediaCatalogTest {
     @Test
     fun noActionsOnServer() {
         val empty = CachedDashboard(dash.copy(actions = emptyList()), 0)
-        assertEquals("Nessun comando disponibile", root(CatalogState(true, false, empty, null, null)).single().title)
+        assertEquals("Nessun comando disponibile", root(CatalogState(true, false, empty, null)).single().title)
     }
 
     @Test
     fun setupAndRevokedToken() {
-        assertEquals("Apri Casa sul telefono", root(CatalogState(false, false, null, null, null)).single().title)
-        assertEquals("Token rifiutato", root(CatalogState(true, true, CachedDashboard(dash, 0), null, null)).single().title)
+        assertEquals("Apri Casa sul telefono", root(CatalogState(false, false, null, null)).single().title)
+        assertEquals("Token rifiutato", root(CatalogState(true, true, CachedDashboard(dash, 0), null)).single().title)
     }
 
     @Test
-    fun gateNeedsTwoTapsWithinWindow() {
+    fun gateNeedsArmThenConfirmWithinWindow() {
         var now = 0L
         val c = GateConfirm { now }
-        assertFalse(c.tap("gate"))      // primo tocco: solo armato
+        assertFalse(c.confirm("gate"))  // Conferma senza aver toccato il comando: niente
+        c.arm("gate")                   // tocco sul comando: solo armato
         assertEquals("gate", c.pending)
-        now = 9_000
-        assertTrue(c.tap("gate"))       // secondo tocco entro 10 s: invia
-        assertNull(c.pending)           // e si disarma
-        assertFalse(c.tap("gate"))      // un terzo tocco ricomincia da capo
-        now = 20_000
-        assertNull(c.pending)           // scaduto
-        assertFalse(c.tap("gate"))      // tocco dopo la scadenza: di nuovo solo armato
+        assertFalse(c.confirm("altro")) // conferma di un altro comando: niente, e disarma
+        assertNull(c.pending)
+        c.arm("gate")
+        now = 29_000
+        assertTrue(c.confirm("gate"))   // Conferma entro 30 s: invia
+        assertFalse(c.confirm("gate"))  // una seconda Conferma non reinvia
+        c.arm("gate")
+        now = 60_000
+        assertFalse(c.confirm("gate"))  // scaduto
     }
 }

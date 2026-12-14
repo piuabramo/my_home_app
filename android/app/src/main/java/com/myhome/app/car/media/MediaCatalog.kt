@@ -29,8 +29,6 @@ data class CatalogState(
     val authInvalid: Boolean,
     val cache: CachedDashboard?,
     val error: String?,
-    /** Id dell'azione in attesa del secondo tocco di conferma, se c'è. */
-    val armedAction: String?,
 )
 
 object MediaCatalog {
@@ -42,36 +40,42 @@ object MediaCatalog {
      * In auto solo i comandi (oggi "Apri cancello"), direttamente nella schermata principale:
      * tensione e fotovoltaico restano su app e widget. Altri cancelli definiti sul server
      * compaiono qui come voci in più, senza modifiche all'app.
+     *
+     * Toccare un comando non lo invia: apre la scheda "in riproduzione" con la richiesta di
+     * conferma e il pulsante "Conferma" (vedi HomeMediaService).
      */
     fun children(parentId: String, s: CatalogState): List<BrowseItem> {
         if (parentId != ROOT) return emptyList()
-        if (!s.configured) return listOf(info("setup", "Apri Casa sul telefono", "Inserisci indirizzo e token", R.drawable.ic_home))
-        if (s.authInvalid) return listOf(info("auth", "Token rifiutato", "Inseriscine uno nuovo nell'app sul telefono", R.drawable.ic_home))
-        val cache = s.cache
-            ?: return listOf(info("loading", s.error ?: "Caricamento…", "Tocca per riprovare", R.drawable.ic_refresh))
+        statusItems(s)?.let { return it }
+        val cache = s.cache!!
+        val actions = cache.dashboard.actions
         val items = mutableListOf<BrowseItem>()
         // Stato non aggiornato per un errore di collegamento: lo si dice in cima
         s.error?.let { items += info("error", it, "Ultimo aggiornamento alle ${time(cache.fetchedAtMillis)}", R.drawable.ic_refresh) }
-        cache.dashboard.actions.forEach { a ->
-            val armed = s.armedAction == a.id
+        actions.forEach { a ->
             items += BrowseItem(
                 id = ACTION_PREFIX + a.id,
-                title = if (armed) "Tocca di nuovo per confermare" else a.name,
-                subtitle = if (armed) "${a.name} · entro ${GateConfirm.WINDOW_MS / 1000} s" else a.note,
+                title = a.name,
+                subtitle = a.note,
                 icon = iconRes(a.icon),
                 folder = false,
                 art = artRes(a.icon),
             )
         }
-        if (cache.dashboard.actions.isEmpty()) {
+        if (actions.isEmpty()) {
             items += info("none", "Nessun comando disponibile", "Tocca per aggiornare", R.drawable.ic_refresh)
         }
         return items
     }
 
-    /** Elenchi da notificare quando cambiano i dati. */
-    @Suppress("UNUSED_PARAMETER")
-    fun folderIds(s: CatalogState): List<String> = listOf(ROOT)
+    /** App non configurata, token rifiutato o dati mai caricati: un solo avviso al posto dei comandi. */
+    private fun statusItems(s: CatalogState): List<BrowseItem>? = when {
+        !s.configured -> listOf(info("setup", "Apri Casa sul telefono", "Inserisci indirizzo e token", R.drawable.ic_home))
+        s.authInvalid -> listOf(info("auth", "Token rifiutato", "Inseriscine uno nuovo nell'app sul telefono", R.drawable.ic_home))
+        s.cache == null -> listOf(info("loading", s.error ?: "Caricamento…", "Tocca per riprovare", R.drawable.ic_refresh))
+        else -> null
+    }
+
 
     /** Immagine per i comandi che ne hanno una (oggi la foto del cancello di casa). */
     @DrawableRes
@@ -84,8 +88,9 @@ object MediaCatalog {
 }
 
 /**
- * Conferma a doppio tocco: il primo tocco "arma" il comando, solo un secondo tocco sulla
- * stessa voce entro [WINDOW_MS] lo invia. Un tocco accidentale non apre mai il cancello.
+ * Conferma in due passi: il tocco sul comando lo "arma" e mostra la richiesta; solo il pulsante
+ * "Conferma" della scheda in riproduzione, entro [WINDOW_MS], lo invia. Un tocco accidentale,
+ * un "play" automatico o un comando vocale non aprono mai il cancello.
  */
 class GateConfirm(private val clock: () -> Long = System::currentTimeMillis) {
     private var armed: String? = null
@@ -95,15 +100,16 @@ class GateConfirm(private val clock: () -> Long = System::currentTimeMillis) {
     val pending: String?
         get() = armed?.takeIf { clock() - armedAt < WINDOW_MS }
 
-    /** true = inviare ora il comando; false = primo tocco, comando armato. */
-    fun tap(actionId: String): Boolean {
-        if (pending == actionId) {
-            armed = null
-            return true
-        }
+    fun arm(actionId: String) {
         armed = actionId
         armedAt = clock()
-        return false
+    }
+
+    /** true = l'azione era armata e ancora valida: inviarla ora (una volta sola). */
+    fun confirm(actionId: String): Boolean {
+        val ok = pending == actionId
+        armed = null
+        return ok
     }
 
     fun reset() {
@@ -111,6 +117,6 @@ class GateConfirm(private val clock: () -> Long = System::currentTimeMillis) {
     }
 
     companion object {
-        const val WINDOW_MS = 10_000L
+        const val WINDOW_MS = 30_000L
     }
 }

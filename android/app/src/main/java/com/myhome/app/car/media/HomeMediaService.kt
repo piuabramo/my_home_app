@@ -62,7 +62,12 @@ class HomeMediaService : MediaBrowserServiceCompat() {
         repo = HomeRepository.get(this)
         session = MediaSessionCompat(this, "Casa").apply {
             setCallback(callback)
-            setPlaybackState(state())
+            setPlaybackState(
+                PlaybackStateCompat.Builder()
+                    .setActions(PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
+                    .setState(PlaybackStateCompat.STATE_NONE, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
+                    .build(),
+            )
             isActive = true
         }
         sessionToken = session.sessionToken
@@ -108,11 +113,10 @@ class HomeMediaService : MediaBrowserServiceCompat() {
         authInvalid = repo.authInvalid.value,
         cache = repo.cache.value,
         error = repo.lastError.value,
-        armedAction = confirm.pending,
     )
 
     private fun refreshCarLists() {
-        MediaCatalog.folderIds(catalogState()).forEach { notifyChildrenChanged(it) }
+        notifyChildrenChanged(MediaCatalog.ROOT)
     }
 
     private fun toMediaItem(i: BrowseItem): MediaItem {
@@ -165,15 +169,37 @@ class HomeMediaService : MediaBrowserServiceCompat() {
 
     // ---------- Comandi ----------
 
+    /*
+     * Android Auto, dopo il tocco su una voce, aspetta che la "riproduzione" parta o fallisca
+     * (altrimenti: "Impossibile caricare la selezione"). Ogni tocco porta quindi a uno stato
+     * esplicito: PLAYING (richiesta di conferma, scheda "in riproduzione" con il pulsante
+     * Conferma), BUFFERING (comando in corso), PAUSED (esito) o ERROR (errore). Non c'è audio
+     * e non sono dichiarati PLAY/PAUSE: niente da riprendere, i tasti multimediali non fanno nulla.
+     */
     private val callback = object : MediaSessionCompat.Callback() {
         override fun onPlayFromMediaId(mediaId: String?, extras: Bundle?) {
             mediaId ?: return
+            if (!fromCarHost("tocco su $mediaId")) return
             if (mediaId.startsWith(MediaCatalog.ACTION_PREFIX)) {
                 onActionTapped(mediaId.removePrefix(MediaCatalog.ACTION_PREFIX))
             } else {
-                // Tocco su un valore o un avviso: aggiorna i dati
-                scope.launch { runCatching { repo.refresh(maxAgeMillis = 0) } }
+                // Tocco su un avviso ("Tocca per riprovare"): aggiorna i dati
+                show("Aggiornamento…", null, PlaybackStateCompat.STATE_BUFFERING)
+                scope.launch {
+                    try {
+                        repo.refresh(maxAgeMillis = 0)
+                        show("Dati aggiornati", null, PlaybackStateCompat.STATE_PAUSED)
+                    } catch (e: ApiException) {
+                        showError(e.message ?: "Errore")
+                    }
+                }
             }
+        }
+
+        override fun onCustomAction(action: String?, extras: Bundle?) {
+            action ?: return
+            if (!fromCarHost("conferma $action")) return
+            if (action.startsWith(CONFIRM_ACTION)) onConfirm(action.removePrefix(CONFIRM_ACTION))
         }
 
         // Ricerca vocale ("Ok Google, riproduci…"): ignorata di proposito, la voce non deve
@@ -185,71 +211,120 @@ class HomeMediaService : MediaBrowserServiceCompat() {
         // onPlay, onPrepare, onPlayFromSearch, onSkipToNext, ... non sono ridefiniti: non fanno nulla.
     }
 
-    private fun onActionTapped(actionId: String) {
+    /** Solo Android Auto / Automotive ufficiali (pacchetto e firma) possono comandare. */
+    private fun fromCarHost(what: String): Boolean {
         val caller = session.currentControllerInfo
-        if (caller.packageName != packageName && !hosts.isValidHost(HostInfo(caller.packageName, caller.uid))) {
-            Log.w(TAG, "Comando $actionId rifiutato: inviato da ${caller.packageName}")
-            message("Comando rifiutato: origine non riconosciuta")
+        if (caller.packageName == packageName || hosts.isValidHost(HostInfo(caller.packageName, caller.uid))) return true
+        Log.w(TAG, "Rifiutato ($what): inviato da ${caller.packageName}")
+        showError("Comando rifiutato: origine non riconosciuta")
+        return false
+    }
+
+    /** Primo passo: mostra la richiesta di conferma con il pulsante "Conferma". */
+    private fun onActionTapped(actionId: String) {
+        if (running) {
+            show("Comando già in corso…", null, PlaybackStateCompat.STATE_BUFFERING)
             return
         }
-        val action = repo.cache.value?.dashboard?.actions?.firstOrNull { it.id == actionId } ?: return
-        if (running) return
-        if (action.confirm && !confirm.tap(actionId)) {
-            message("Tocca di nuovo «${action.name}» entro ${GateConfirm.WINDOW_MS / 1000} s per confermare")
-            refreshCarLists()
-            disarmJob?.cancel()
-            disarmJob = scope.launch {
-                delay(GateConfirm.WINDOW_MS)
-                refreshCarLists()
-            }
+        val action = repo.cache.value?.dashboard?.actions?.firstOrNull { it.id == actionId }
+        if (action == null) {
+            showError("Comando non disponibile: aggiorna i dati")
             return
         }
+        if (!action.confirm) {
+            execute(actionId)
+            return
+        }
+        confirm.arm(actionId)
+        show(
+            "${action.name}?",
+            listOfNotNull("Premi Conferma entro ${GateConfirm.WINDOW_MS / 1000} s", action.note).joinToString(" · "),
+            PlaybackStateCompat.STATE_PLAYING,
+            confirmFor = action.id,
+        )
         disarmJob?.cancel()
+        disarmJob = scope.launch {
+            delay(GateConfirm.WINDOW_MS)
+            if (confirm.pending == null && !running) {
+                show("Conferma scaduta", "Tocca di nuovo «${action.name}» per riprovare", PlaybackStateCompat.STATE_PAUSED)
+            }
+        }
+    }
+
+    /** Secondo passo: pulsante "Conferma" della scheda in riproduzione. */
+    private fun onConfirm(actionId: String) {
+        if (running) return
+        disarmJob?.cancel()
+        if (!confirm.confirm(actionId)) {
+            show("Conferma scaduta", "Tocca di nuovo il comando per riprovare", PlaybackStateCompat.STATE_PAUSED)
+            return
+        }
+        execute(actionId)
+    }
+
+    private fun execute(actionId: String) {
         running = true
-        refreshCarLists()
+        show("Invio del comando…", null, PlaybackStateCompat.STATE_BUFFERING)
         scope.launch {
-            val text = try {
-                repo.runAction(actionId).message
+            try {
+                val text = repo.runAction(actionId).message
+                show(text, "Casa", PlaybackStateCompat.STATE_PAUSED)
             } catch (e: ApiException) {
-                e.message ?: "Errore"
+                showError(e.message ?: "Errore")
             } finally {
                 running = false
             }
-            message(text)
             runCatching { repo.refresh(maxAgeMillis = 0) } // aggiorna "Ultima apertura"
-            refreshCarLists()
         }
     }
 
-    /** Esito mostrato da Android Auto (avviso non bloccante) e nella barra "in riproduzione". */
-    private fun message(text: String) {
-        // Copertina della scheda multimediale di Android Auto: la foto del cancello
-        val art = bitmap(com.myhome.app.R.drawable.photo_gate, ART_PX)
-        session.setMetadata(
-            MediaMetadataCompat.Builder()
-                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, text)
-                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, text)
-                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, "Casa")
-                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Casa")
-                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, resourceUri(com.myhome.app.R.drawable.photo_gate).toString())
-                .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, resourceUri(com.myhome.app.R.drawable.photo_gate).toString())
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
-                .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
+    /** Scheda "in riproduzione": foto del cancello, testo e, se richiesto, il pulsante Conferma. */
+    private fun show(title: String, subtitle: String?, state: Int, confirmFor: String? = null) {
+        session.setMetadata(metadata(title, subtitle ?: "Casa"))
+        session.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
+                .setState(state, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
+                .apply {
+                    if (confirmFor != null) addCustomAction(
+                        PlaybackStateCompat.CustomAction.Builder(
+                            CONFIRM_ACTION + confirmFor, "Conferma", com.myhome.app.R.drawable.ic_check,
+                        ).build(),
+                    )
+                }
                 .build(),
         )
-        session.setPlaybackState(state(text))
     }
 
-    private fun state(errorText: String? = null): PlaybackStateCompat =
-        PlaybackStateCompat.Builder()
-            // Unico comando dichiarato: scegliere una voce. Mai PLAY/PAUSE: niente da "riprendere".
-            .setActions(PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
-            .setState(PlaybackStateCompat.STATE_NONE, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
-            .apply { if (errorText != null) setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, errorText) }
+    private fun showError(text: String) {
+        session.setMetadata(metadata(text, "Casa"))
+        session.setPlaybackState(
+            PlaybackStateCompat.Builder()
+                .setActions(PlaybackStateCompat.ACTION_PLAY_FROM_MEDIA_ID)
+                .setState(PlaybackStateCompat.STATE_ERROR, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 0f)
+                .setErrorMessage(PlaybackStateCompat.ERROR_CODE_APP_ERROR, text)
+                .build(),
+        )
+    }
+
+    private fun metadata(title: String, subtitle: String): MediaMetadataCompat {
+        val art = bitmap(com.myhome.app.R.drawable.photo_gate, ART_PX)
+        val artUri = resourceUri(com.myhome.app.R.drawable.photo_gate).toString()
+        return MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, subtitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON_URI, artUri)
+            .putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, artUri)
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, art)
+            .putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, art)
             .build()
+    }
 
     private companion object {
         const val TAG = "HomeMediaService"
+        const val CONFIRM_ACTION = "confirm:"
         const val POLL_MS = 10_000L
         const val ART_PX = 320
         const val ICON_PX = 96

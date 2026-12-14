@@ -93,13 +93,13 @@ In auto c'è solo il pulsante **Apri cancello**, un riquadro grande con la foto 
 L'app contiene due interfacce per l'auto:
 
 - **IoT** (`car/HomeScreen.kt`, Car App Library): griglia di riquadri, schermata di conferma con la foto.
-- **Multimediale** (`car/media/HomeMediaService.kt`): Android Auto la mostra come un'app audio. Il cancello si apre toccandolo due volte entro 10 s.
+- **Multimediale** (`car/media/HomeMediaService.kt`): Android Auto la mostra come un'app audio. Toccando *Apri cancello* si apre la schermata "in riproduzione" con la foto e il pulsante ✓ **Conferma**: solo quello, entro 30 s, invia il comando. Ogni tocco porta a uno stato esplicito (in riproduzione, in corso, esito o errore): senza, Android Auto mostra "Impossibile caricare la selezione".
 
-Perché due: Android Auto scarta le app della Car App Library installate fuori dal Play Store (log `CAR.VALIDATOR: Package DENIED`). L'opzione *Origini sconosciute* vale solo per le app multimediali. Da quando l'app dichiara anche la parte multimediale (`<uses name="media" />`), Android Auto la accetta e usa l'interfaccia IoT. Il comportamento non è documentato: se un aggiornamento di Android Auto lo cambia, resta la versione multimediale.
+Perché due: Android Auto scarta le app della Car App Library installate fuori dal Play Store (log `CAR.VALIDATOR: Package DENIED`). L'opzione *Origini sconosciute* vale solo per le app multimediali. Da quando l'app dichiara anche la parte multimediale (`<uses name="media" />`), Android Auto la accetta. Nel simulatore (DHU) usa l'interfaccia IoT, **nell'auto vera la versione multimediale**: va provata quella. Per vederla nel DHU serve una build di prova con `android:enabled="false"` su `HomeCarAppService` (il telefono non permette di disattivarlo via `adb`).
 
 Protezioni della versione multimediale:
 
-- Il cancello si apre solo con il doppio tocco sulla sua voce.
+- Il cancello si apre solo con il pulsante Conferma, dopo aver toccato la sua voce.
 - Play automatico, tasti al volante e comandi vocali vengono ignorati.
 - Collegamenti e comandi sono accettati solo da Android Auto vero, verificato da pacchetto e firma. La versione IoT applica lo stesso controllo.
 
